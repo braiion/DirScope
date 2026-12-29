@@ -41,10 +41,12 @@ jobs:
           Copy-Item target/release/dirscope.exe, target/release/dirscope-cli.exe, LICENSE, README.md, README.fr.md dist/dirscope
           python tools/third-party.py dist/dirscope/THIRD-PARTY.txt
           if ($LASTEXITCODE) { throw 'licences' }
+          python tools/ai-bundle.py target/release/dirscope-cli.exe dist/dirscope/dirscope-ai.mcpb
+          if ($LASTEXITCODE) { throw 'connecteur IA' }
           Compress-Archive dist/dirscope/* dist/dirscope-windows-x64.zip
           $h = (Get-FileHash dist/dirscope-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
           "$h  dirscope-windows-x64.zip" | Set-Content dist/SHA256SUMS.txt
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: dist/dirscope-windows-x64.zip
       - name: Brouillon de version

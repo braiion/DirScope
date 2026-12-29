@@ -1,19 +1,29 @@
 //! Export CSV et format lisible des tailles.
+use crate::lang::{english, tr};
 use crate::tree::*;
 use std::io::{self, Write};
 
 pub fn human(n: u64) -> String {
-    const U: [&str; 6] = ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
+    let u = tr(["o", "Kio", "Mio", "Gio", "Tio", "Pio"], ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]);
     let (mut v, mut i) = (n as f64, 0);
     // Seuil à 1023,95 pour ne jamais afficher « 1024,0 ».
-    while v >= if i == 0 { 1024.0 } else { 1023.95 } && i + 1 < U.len() {
+    while v >= if i == 0 { 1024.0 } else { 1023.95 } && i + 1 < u.len() {
         v /= 1024.0;
         i += 1;
     }
     if i == 0 {
-        format!("{n} o")
+        format!("{n} {}", u[0])
     } else {
-        format!("{v:.1} {}", U[i]).replace('.', ",")
+        decimal(format!("{v:.1} {}", u[i]))
+    }
+}
+
+/// Virgule décimale en français.
+pub fn decimal(s: String) -> String {
+    if english() {
+        s
+    } else {
+        s.replace('.', ",")
     }
 }
 
@@ -21,9 +31,9 @@ fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-/// Tout l'arbre, un élément par ligne.
+/// Tout l'arbre, un élément par ligne. En-têtes identiques dans les deux langues, pour les tableurs et les scripts.
 pub fn csv(tree: &Tree, out: &mut impl Write) -> io::Result<()> {
-    writeln!(out, "chemin,type,taille_disque,taille_logique,fichiers,modifie_unix,lien_physique,derniere_activite_jour")?;
+    writeln!(out, "path,type,size_on_disk,size,files,modified_unix,hard_link,last_activity_day")?;
     let mut stack: Vec<u32> = tree.roots().rev().collect();
     while let Some(i) = stack.pop() {
         let n = &tree.nodes[i as usize];
@@ -31,7 +41,7 @@ pub fn csv(tree: &Tree, out: &mut impl Write) -> io::Result<()> {
             out,
             "{},{},{},{},{},{},{},{}",
             quoted(&tree.display_path(i)),
-            if n.is_dir() { "dossier" } else { "fichier" },
+            if n.is_dir() { "folder" } else { "file" },
             n.alloc,
             n.logical,
             n.files,

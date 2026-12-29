@@ -32,3 +32,16 @@ gh attestation verify dirscope-windows-x64.zip --repo braiion/DirScope
 
 DirScope makes no network request, collects nothing and installs nothing. Administrator rights are optional and only used to
 read the NTFS file table; deletions made in that mode also run with those rights.
+
+## AI connection
+
+Nothing is shared unless you click **Share this analysis**. That writes one file on your PC,
+`%LOCALAPPDATA%\DirScope\shared-analysis.bin`, which **Stop sharing** deletes. It stays there when DirScope is closed.
+
+* The connector (`dirscope-cli mcp`) is started by your assistant, talks to it locally and opens no network connection. It only
+  reads that file: it has no tool to scan, open, change or delete anything.
+* The file holds names, sizes and dates, never contents. File names that look sensitive, and everything in folders such as
+  `.ssh`, are replaced before the file is written. Recognition is imperfect, and folder names are not hidden.
+* Your assistant sends what it reads to its provider, under that provider's terms.
+* An assistant may have other tools of its own that can delete files. DirScope tells it not to, but cannot prevent it: check
+  what you allow.

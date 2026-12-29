@@ -359,7 +359,7 @@ mod imp {
     pub fn move_to_trash(p: &Path) -> io::Result<()> {
         let mut from: Vec<u16> = p.as_os_str().encode_wide().collect();
         if from.len() >= MAX_PATH as usize {
-            return Err(io::Error::other("chemin trop long pour la corbeille de Windows"));
+            return Err(io::Error::other(crate::lang::tr("chemin trop long pour la corbeille de Windows", "path too long for the Windows Recycle Bin")));
         }
         from.extend([0, 0]); // liste terminée par un double zéro
         // SAFETY : structure entièrement initialisée, liste valide pendant l'appel.
@@ -370,10 +370,10 @@ mod imp {
             op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING) as u16;
             let r = SHFileOperationW(&mut op);
             if r != 0 {
-                return Err(io::Error::other(format!("suppression refusée par Windows (code {r:#x})")));
+                return Err(io::Error::other(crate::tf!("suppression refusée par Windows (code {r:#x})", "deletion refused by Windows (code {r:#x})")));
             }
             if op.fAnyOperationsAborted != 0 {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "suppression annulée"));
+                return Err(io::Error::new(io::ErrorKind::Interrupted, crate::lang::tr("suppression annulée", "deletion cancelled")));
             }
         }
         Ok(())
@@ -390,4 +390,22 @@ mod imp {
         a.push("\"");
         shell("open", "explorer.exe".as_ref(), Some(&a))
     }
+}
+
+/// Dossier des préférences et de l'analyse partagée.
+pub fn data_dir() -> Option<PathBuf> {
+    let var = |v: &str| std::env::var_os(v).filter(|d| !d.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        Some(var("LOCALAPPDATA").or_else(|| Some(var("USERPROFILE")?.join("AppData").join("Local")))?.join("DirScope"))
+    } else {
+        Some(var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("dirscope"))
+    }
+}
+
+/// L'ordinateur est-il réglé en français ?
+pub fn speaks_french() -> bool {
+    #[cfg(windows)]
+    return unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3FF == 0x0C;
+    #[cfg(not(windows))]
+    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.is_empty()).is_some_and(|v| v.starts_with("fr"))
 }

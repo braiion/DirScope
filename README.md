@@ -8,8 +8,6 @@ Free, open source, no installer, no account, no telemetry, no network access. Wr
 
 ![Main window](docs/images/results.png)
 
-> The interface is currently in **French only**. An English translation is the next priority, and help is welcome.
-
 ## Features
 
 | | |
@@ -21,7 +19,8 @@ Free, open source, no installer, no account, no telemetry, no network access. Wr
 | **Treemap** | Zoomable cushion treemap, coloured by file type. |
 | **Duplicates** | Compared by content (BLAKE3), without downloading online-only files. |
 | **Recycle Bin or permanent delete** | Always confirmed. Permanent deletion needs an extra checkbox every time. |
-| **And also** | Name search, largest files, file types, CSV export, light and dark themes, command line. |
+| **Ask an AI** | Optional: let Claude or another MCP assistant read the analysis you share and advise you. Read-only. |
+| **And also** | Name search, largest files, file types, CSV export, light and dark themes, command line, English and French. |
 
 ![Unused items](docs/images/unused.png)
 
@@ -39,8 +38,24 @@ genuine](SECURITY.md#checking-a-download), or build it yourself.
 |---|---|
 | `Ctrl+F` | Search by name |
 | `F5` | Scan again |
+| `Ctrl+M` | Show or hide the treemap |
 | `Del` / `Shift+Del` | Recycle Bin / permanent delete |
 | `Backspace`, `Esc`, arrows | Zoom out, clear selection, navigate |
+
+### Ask an AI
+
+![Ask an AI](docs/images/ai.png)
+
+Click **AI** after a scan, share the analysis, then connect your assistant once:
+
+* **Claude desktop app**: double-click `dirscope-ai.mcpb`, supplied with DirScope.
+* **Any other [MCP](https://modelcontextprotocol.io) assistant**: copy the configuration shown in the window.
+
+Then ask, for example, *“Look at my disk with DirScope: what is taking up space for nothing?”*
+
+The assistant sees names, sizes and dates, never file contents, and only while you share an analysis. It cannot delete
+anything through DirScope. What it reads is sent to its provider: file names that look sensitive are hidden first, but this is
+not perfect and folder names stay visible. [Details](SECURITY.md#ai-connection)
 
 ### Command line
 

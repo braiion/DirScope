@@ -19,21 +19,21 @@ $code = @'
 import csv, sys
 def load(p):
     with open(p, encoding='utf-8', errors='replace', newline='') as f:
-        return {r['chemin']: r for r in csv.DictReader(f) if r['chemin'].startswith('C:\\Windows\\') and r['type'] == 'fichier'}
+        return {r['path']: r for r in csv.DictReader(f) if r['path'].startswith('C:\\Windows\\') and r['type'] == 'file'}
 m, w = load(sys.argv[1]), load(sys.argv[2])
 both = m.keys() & w.keys()
 print('MFT', len(m), 'parcours', len(w), 'communs', len(both))
 print('absents de la MFT', len(w.keys() - m.keys()), sorted(w.keys() - m.keys())[:5])
 print('absents du parcours', len(m.keys() - w.keys()), sorted(m.keys() - w.keys())[:5])
-diff = [k for k in both if m[k]['taille_logique'] != w[k]['taille_logique']]
-print('tailles logiques différentes', len(diff), [(k, m[k]['taille_logique'], w[k]['taille_logique']) for k in diff[:5]])
+diff = [k for k in both if m[k]['size'] != w[k]['size']]
+print('tailles logiques différentes', len(diff), [(k, m[k]['size'], w[k]['size']) for k in diff[:5]])
 # Les petits fichiers logés dans la MFT comptent 0 côté MFT et quelques octets côté parcours.
-diff = [k for k in both if m[k]['lien_physique'] == w[k]['lien_physique'] == '0' and abs(int(m[k]['taille_disque']) - int(w[k]['taille_disque'])) >= 4096]
+diff = [k for k in both if m[k]['hard_link'] == w[k]['hard_link'] == '0' and abs(int(m[k]['size_on_disk']) - int(w[k]['size_on_disk'])) >= 4096]
 print('tailles disque différentes', len(diff))
-for label, test in (('parcours = 0', lambda k: w[k]['taille_disque'] == '0'), ('parcours > MFT', lambda k: int(w[k]['taille_disque']) > int(m[k]['taille_disque'])), ('parcours < MFT', lambda k: 0 < int(w[k]['taille_disque']) < int(m[k]['taille_disque']))):
+for label, test in (('parcours = 0', lambda k: w[k]['size_on_disk'] == '0'), ('parcours > MFT', lambda k: int(w[k]['size_on_disk']) > int(m[k]['size_on_disk'])), ('parcours < MFT', lambda k: 0 < int(w[k]['size_on_disk']) < int(m[k]['size_on_disk']))):
     s = sorted(k for k in diff if test(k))
-    print(' ', label, len(s), [(k, m[k]['taille_disque'], w[k]['taille_disque'], m[k]['taille_logique']) for k in s[::max(1, len(s) // 3)][:3]])
-print('total des fichiers communs, MFT', sum(int(m[k]['taille_disque']) for k in both), 'parcours', sum(int(w[k]['taille_disque']) for k in both))
+    print(' ', label, len(s), [(k, m[k]['size_on_disk'], w[k]['size_on_disk'], m[k]['size']) for k in s[::max(1, len(s) // 3)][:3]])
+print('total des fichiers communs, MFT', sum(int(m[k]['size_on_disk']) for k in both), 'parcours', sum(int(w[k]['size_on_disk']) for k in both))
 if len(both) < 0.99 * len(w): sys.exit('la MFT manque des fichiers')
 '@
 Set-Content "$tmp/cmp.py" $code -Encoding utf8
@@ -68,18 +68,18 @@ import csv, sys, collections
 def load(p, name):
     with open(p, encoding='utf-8-sig', errors='replace', newline='') as f:
         return {r[name]: r for r in csv.DictReader(f)}
-d, w = load(sys.argv[1], 'chemin'), load(sys.argv[2], 'Name')
-print('total DirScope', d['C:\\']['taille_disque'], 'WinDirStat', w['C:\\']['Physical Size'])
-files = [k for k in d.keys() & w.keys() if d[k]['type'] == 'fichier']
+d, w = load(sys.argv[1], 'path'), load(sys.argv[2], 'Name')
+print('total DirScope', d['C:\\']['size_on_disk'], 'WinDirStat', w['C:\\']['Physical Size'])
+files = [k for k in d.keys() & w.keys() if d[k]['type'] == 'file']
 print('fichiers communs', len(files), 'DirScope seul', len(d.keys() - w.keys()), 'WinDirStat seul', len(w.keys() - d.keys()))
-print('logiques différentes', sum(d[k]['taille_logique'] != w[k]['Logical Size'] for k in files))
+print('logiques différentes', sum(d[k]['size'] != w[k]['Logical Size'] for k in files))
 c, n, ex = collections.Counter(), collections.Counter(), {}
 for k in files:
-    x = int(w[k]['Physical Size'] or 0) - int(d[k]['taille_disque'])
-    t = 'lien physique' if d[k]['lien_physique'] == '1' else 'moins de 4 Kio' if abs(x) < 4096 else 'autre'
-    if x: c[t] += x; n[t] += 1; ex.setdefault(t, []).append((abs(x), k, d[k]['taille_disque'], w[k]['Physical Size']))
+    x = int(w[k]['Physical Size'] or 0) - int(d[k]['size_on_disk'])
+    t = 'lien physique' if d[k]['hard_link'] == '1' else 'moins de 4 Kio' if abs(x) < 4096 else 'autre'
+    if x: c[t] += x; n[t] += 1; ex.setdefault(t, []).append((abs(x), k, d[k]['size_on_disk'], w[k]['Physical Size']))
 for t in c: print('écart', t, n[t], 'fichiers', c[t], 'octets', sorted(ex[t], reverse=True)[:4])
-print('dossiers et index DirScope', int(d['C:\\']['taille_disque']) - sum(int(r['taille_disque']) for r in d.values() if r['type'] == 'fichier'))
+print('dossiers et index DirScope', int(d['C:\\']['size_on_disk']) - sum(int(r['size_on_disk']) for r in d.values() if r['type'] == 'file'))
 '@
 Set-Content "$tmp/cmp2.py" $code -Encoding utf8
 python -X utf8 -I "$tmp/cmp2.py" "$tmp/ds.csv" "$tmp/wds.csv"

@@ -65,7 +65,7 @@ pub fn walk(path: &Path, opts: &ScanOptions, progress: &Progress) -> io::Result<
     if failed.first() == Some(&0) {
         // La racine elle-même est illisible : c'est un échec, pas un arbre vide.
         std::fs::read_dir(&path)?;
-        return Err(io::Error::other("racine illisible"));
+        return Err(io::Error::other(crate::lang::tr("racine illisible", "unreadable root")));
     }
     if !failed.is_empty() {
         locals.par_iter_mut().for_each(|l| {
@@ -179,7 +179,7 @@ mod imp {
         pub fn open(path: &Path, opts: &ScanOptions) -> io::Result<(Self, u64, u32)> {
             let m = std::fs::metadata(path)?;
             if !m.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::NotADirectory, "ce n'est pas un dossier"));
+                return Err(io::Error::new(io::ErrorKind::NotADirectory, crate::lang::tr("ce n'est pas un dossier", "not a folder")));
             }
             Ok((Self { dev: (!opts.cross_device).then_some(m.dev()) }, m.blocks() * 512, m.mtime().max(0) as u32))
         }
@@ -250,7 +250,7 @@ mod imp {
     impl Volume {
         pub fn open(path: &Path, _: &ScanOptions) -> io::Result<(Self, u64, u32)> {
             if !std::fs::metadata(path)?.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::NotADirectory, "ce n'est pas un dossier"));
+                return Err(io::Error::new(io::ErrorKind::NotADirectory, crate::lang::tr("ce n'est pas un dossier", "not a folder")));
             }
             let wide = crate::sys::long_path(path);
             let mut root = [0u16; 1024];

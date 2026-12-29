@@ -17,6 +17,8 @@ officiel avec Anthropic ni avec l'équipe WinDirStat.
 Téléchargement : `dirscope-windows-x64.zip` dans les [versions publiées](https://github.com/braiion/DirScope/releases),
 fabriqué par GitHub à partir du code public.
 
+Interface en français ou en anglais (boutons FR et EN). La carte se masque avec le bouton « Carte » ou `Ctrl+M`.
+
 Raccourcis : `Ctrl+F` rechercher, `F5` actualiser, `Suppr` corbeille, `Maj+Suppr` suppression définitive, `Retour arrière` remonter dans la carte,
 `Échap` désélectionner, flèches pour naviguer. Un dossier peut être glissé dans la fenêtre.
 
@@ -31,6 +33,17 @@ recherche portent sur l'ensemble. Un disque illisible n'empêche pas les autres 
 
 Le pourcentage est exact en lecture NTFS directe. En parcours de dossiers il est estimé (`≈`) d'après l'espace occupé, et
 peut sauter à la fin si des dossiers sont illisibles. Le total pondère chaque disque par son espace occupé.
+
+## Demander conseil à une IA
+
+Après une analyse, le bouton « IA » permet de la partager avec Claude ou un autre assistant compatible MCP, puis de lui
+demander : « Qu'est-ce qui prend de la place pour rien ? ». Connexion à faire une seule fois : double-cliquez sur
+`dirscope-ai.mcpb` (Claude pour ordinateur), ou copiez la configuration affichée (autres assistants).
+
+* L'assistant voit les noms, tailles et dates, jamais le contenu, et seulement tant que le partage est actif.
+* Il ne peut rien supprimer par DirScope.
+* Ce qu'il lit est envoyé à son éditeur. Les noms de fichiers sensibles reconnus sont masqués avant le partage, mais ce tri
+  n'est pas parfait et les noms de dossiers restent visibles.
 
 ## Suppression
 

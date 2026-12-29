@@ -1,12 +1,13 @@
-pub use dirscope_core::export::human;
+pub use dirscope_core::export::{decimal, human};
+use dirscope_core::{lang::tr, tf};
 
-/// 1234567 → « 1 234 567 »
+/// 1234567 → « 1 234 567 » ou « 1,234,567 »
 pub fn count(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('\u{a0}');
+            out.push(tr('\u{a0}', ','));
         }
         out.push(c);
     }
@@ -27,7 +28,7 @@ pub fn date(secs: u32) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + (m <= 2) as i64;
-    format!("{d:02}/{m:02}/{y}")
+    tf!("{d:02}/{m:02}/{y}", "{y}-{m:02}-{d:02}")
 }
 
 #[cfg(test)]

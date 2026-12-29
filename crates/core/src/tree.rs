@@ -24,6 +24,8 @@ pub const F_EXPANDED: u16 = 1 << 6;
 pub const F_DELETED: u16 = 1 << 7;
 /// Attribut « système » de Windows (pour un dossier : système et caché).
 pub const F_SYSTEM: u16 = 1 << 8;
+/// Nom sensible, masqué dans une analyse partagée.
+pub const F_PRIVATE: u16 = 1 << 9;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
@@ -97,7 +99,7 @@ impl Tree {
 
     pub fn display_name(&self, i: u32) -> std::borrow::Cow<'_, str> {
         if i == 0 && self.is_combined() {
-            return "Tous les emplacements".into();
+            return crate::lang::tr("Tous les emplacements", "All locations").into();
         }
         String::from_utf8_lossy(self.name(i))
     }
@@ -147,6 +149,21 @@ impl Tree {
         return <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&crate::names::wtf8_to_wide(&b)).into();
     }
 
+    /// Élément désigné par son chemin complet ; sans tenir compte de la casse sous Windows.
+    pub fn find_path(&self, path: &str) -> Option<u32> {
+        let norm = |s: &str| if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s.to_owned() };
+        let sep = std::path::MAIN_SEPARATOR;
+        let want = norm(path.trim());
+        self.roots().find_map(|r| {
+            let root = norm(&self.display_name(r));
+            let rest = want.strip_prefix(root.trim_end_matches(sep))?;
+            if !rest.is_empty() && !rest.starts_with(sep) {
+                return None;
+            }
+            rest.split(sep).filter(|c| !c.is_empty()).try_fold(r, |dir, c| self.children(dir).find(|&k| norm(&self.display_name(k)) == c))
+        })
+    }
+
     pub fn display_path(&self, i: u32) -> String {
         if i == 0 && self.is_combined() {
             return self.display_name(0).into_owned();
@@ -162,7 +179,7 @@ impl Tree {
         let count: usize = 1 + trees.iter().map(|t| t.nodes.len()).sum::<usize>();
         let bytes: usize = trees.iter().map(|t| t.names.len()).sum();
         if count >= NONE as usize || bytes > u32::MAX as usize {
-            return Err(std::io::Error::other("trop d'éléments pour un seul affichage : analysez moins de disques à la fois"));
+            return Err(std::io::Error::other(crate::lang::tr("trop d'éléments pour un seul affichage : analysez moins de disques à la fois", "too many items for a single view: scan fewer drives at once")));
         }
         trees.sort_by_key(|t| std::cmp::Reverse(t.nodes[0].alloc));
         let roots = trees.len() as u32;

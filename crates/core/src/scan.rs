@@ -101,7 +101,7 @@ pub fn overall(all: &[Progress]) -> f32 {
 }
 
 pub fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "analyse annulée")
+    io::Error::new(io::ErrorKind::Interrupted, crate::lang::tr("analyse annulée", "scan cancelled"))
 }
 
 #[derive(Debug)]
@@ -164,7 +164,7 @@ pub fn scan_many(paths: &[PathBuf], opts: &ScanOptions, progress: &[Progress]) -
     }
     results.sort_by_key(|r| r.0);
     if results.iter().all(|r| r.1.is_err()) {
-        return Err(results.into_iter().find_map(|r| r.1.err()).unwrap_or_else(|| io::Error::other("aucun emplacement à analyser")));
+        return Err(results.into_iter().find_map(|r| r.1.err()).unwrap_or_else(|| io::Error::other(crate::lang::tr("aucun emplacement à analyser", "nothing to scan"))));
     }
     let mut trees = vec![];
     let mut scans = vec![];
@@ -186,7 +186,7 @@ fn check_overlap(paths: &[PathBuf], opts: &ScanOptions) -> io::Result<()> {
     for (i, a) in real.iter().enumerate() {
         for (j, b) in real.iter().enumerate() {
             if i != j && b.starts_with(a) && (a == b || opts.cross_device || crate::sys::same_volume(a, b)) {
-                let m = format!("{} est déjà compris dans {}", paths[j].display(), paths[i].display());
+                let m = crate::tf!("{} est déjà compris dans {}", "{} is already part of {}", paths[j].display(), paths[i].display());
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, m));
             }
         }

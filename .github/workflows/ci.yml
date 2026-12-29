@@ -34,12 +34,14 @@ jobs:
         with: { persist-credentials: false }
       - run: cargo build --release --locked
       - run: python tools/third-party.py third-party.txt
+      - run: python tools/ai-bundle.py target/release/dirscope-cli.exe target/release/dirscope-ai.mcpb
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dirscope-windows-x64-dev
           path: |
             target/release/dirscope.exe
             target/release/dirscope-cli.exe
+            target/release/dirscope-ai.mcpb
       - name: Contrôle des moteurs sur un vrai disque NTFS
         timeout-minutes: 4
         run: ./tools/compare-windows.ps1 -Part moteurs

@@ -17,11 +17,13 @@
 | `crates/core/src/advice.rs` | Unused items, protected places, sensitive names |
 | `crates/core/src/dupes.rs` | Duplicates |
 | `crates/core/src/treemap.rs` | Treemap layout and rendering |
+| `crates/core/src/share.rs`, `crates/cli/src/mcp.rs` | Analysis shared with an AI, and its connector ([details](../SECURITY.md#ai-connection)) |
+| `crates/core/src/lang.rs` | French and English texts, side by side in the code |
 | `crates/core/src/sys.rs` | Windows and Linux services: volumes, Recycle Bin, deletion |
 | `crates/gui`, `crates/cli` | Graphical interface (egui) and command line |
 
-DirScope makes no network request and writes nothing by itself: no settings file, no cache, no log. The only write
-operations are the CSV export and the deletions you confirm. Searching for duplicates opens files, so on Windows it then
+DirScope makes no network request and keeps no cache or log. It writes a small settings file (language, treemap shown
+or not) in `%LOCALAPPDATA%\DirScope`, the CSV export, the analysis you choose to share with an AI, and the deletions you confirm. Searching for duplicates opens files, so on Windows it then
 restores their last-access date.
 
 ## Scanning

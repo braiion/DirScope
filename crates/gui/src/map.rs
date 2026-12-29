@@ -1,4 +1,5 @@
 //! Vue treemap : image recalculée seulement quand son contenu change.
+use dirscope_core::lang::tr;
 use dirscope_core::tree::*;
 use dirscope_core::treemap::{self, Layout, Weight};
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, StrokeKind};
@@ -144,7 +145,7 @@ impl MapView {
                     resp.clone().on_hover_ui_at_pointer(|ui| {
                         ui.label(tree.display_path(i));
                         ui.strong(crate::format::human(weight.of(n)));
-                        ui.weak("Clic : sélectionner. Double-clic : entrer dans le dossier.");
+                        ui.weak(tr("Clic : sélectionner. Double-clic : entrer dans le dossier.", "Click: select. Double-click: enter the folder."));
                     });
                 }
             }

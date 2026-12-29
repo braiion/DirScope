@@ -42,7 +42,7 @@ pub fn merge(parts: Vec<Part>) -> io::Result<Part> {
     let total: usize = parts.iter().map(|p| p.names.len()).sum();
     let count: usize = parts.iter().map(|p| p.entries.len()).sum();
     if total > u32::MAX as usize - (1 << 16) || count >= NONE as usize - 1 {
-        return Err(io::Error::other("volume trop grand (plus de 4 milliards d'éléments ou 4 Go de noms)"));
+        return Err(io::Error::other(crate::lang::tr("volume trop grand (plus de 4 milliards d'éléments ou 4 Go de noms)", "volume too large (over 4 billion items or 4 GB of names)")));
     }
     let mut it = parts.into_iter();
     let Some(mut out) = it.next() else { return Ok(Part::default()) };

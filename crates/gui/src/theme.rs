@@ -1,4 +1,5 @@
 //! Apparence : une palette sobre, claire et sombre, et quelques composants réutilisés.
+use dirscope_core::lang::tr;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Stroke, TextStyle, Theme, Ui, Vec2, Visuals};
 
 pub const ACCENT: Color32 = Color32::from_rgb(64, 132, 246);
@@ -121,9 +122,20 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
     });
 }
 
+/// Choix de la langue, retenu pour la prochaine fois.
+pub fn language(ui: &mut Ui) {
+    let mut en = dirscope_core::lang::english();
+    let before = en;
+    segmented(ui, &mut en, &[(false, "FR"), (true, "EN")]);
+    if en != before {
+        crate::settings::set_english(en);
+        ui.ctx().request_repaint();
+    }
+}
+
 pub fn theme_button(ui: &mut Ui) {
     let dark = ui.visuals().dark_mode;
-    if icon(ui, true, if dark { "☀" } else { "🌙" }, if dark { "Thème clair" } else { "Thème sombre" }).clicked() {
+    if icon(ui, true, if dark { "☀" } else { "🌙" }, if dark { tr("Thème clair", "Light theme") } else { tr("Thème sombre", "Dark theme") }).clicked() {
         ui.ctx().set_theme(if dark { Theme::Light } else { Theme::Dark });
     }
 }

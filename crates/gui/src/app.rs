@@ -1,13 +1,16 @@
-use crate::format::{count, date, human};
+use crate::assistant::Assistant;
+use crate::format::{count, date, decimal, human};
 use crate::job::Job;
 use crate::map::{self, MapView};
+use crate::settings;
 use crate::theme;
 use dirscope_core::advice::{self, Advice, Risk, Suggestion};
 use dirscope_core::dupes::DupeGroup;
+use dirscope_core::lang::tr;
 use dirscope_core::tree::*;
 use dirscope_core::treemap::Weight;
 use dirscope_core::scan::{overall, Scans};
-use dirscope_core::{dupes, export, scan_many, sys, Engine, Progress, ScanOptions, Stage};
+use dirscope_core::{dupes, export, scan_many, sys, tf, Engine, Progress, ScanOptions, Stage};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
 use std::collections::HashSet;
@@ -108,6 +111,7 @@ struct Results {
     weight: Weight,
     highlight: Option<u16>,
     map: MapView,
+    assistant: Option<Assistant>,
 }
 
 /// Suppression en attente d'accord. `checked` : case à cocher exigée pour les éléments sensibles
@@ -169,7 +173,7 @@ impl App {
     /// Avancement visible jusque dans la barre des tâches.
     fn update_title(&mut self, ctx: &egui::Context) {
         let t = match &self.scanning {
-            Some(s) => format!("{:.0} % – DirScope", s.fraction() * 100.0),
+            Some(s) => tf!("{:.0} % – DirScope", "{:.0}% – DirScope", s.fraction() * 100.0),
             None => "DirScope".into(),
         };
         if t != self.title {
@@ -191,7 +195,7 @@ impl App {
                     match r {
                         Ok(Ok(o)) => {
                             let failed: Vec<String> = (o.scans.iter())
-                                .filter_map(|(p, r)| r.as_ref().err().map(|e| format!("{} n'a pas pu être analysé : {e}", p.display())))
+                                .filter_map(|(p, r)| r.as_ref().err().map(|e| tf!("{} n'a pas pu être analysé : {e}", "{} could not be scanned: {e}", p.display())))
                                 .collect();
                             if !failed.is_empty() {
                                 self.message = Some(failed.join("\n"));
@@ -199,8 +203,8 @@ impl App {
                             self.results = Some(Results::new(scan.paths.to_vec(), o));
                         }
                         Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
-                        Ok(Err(e)) => self.message = Some(format!("Analyse impossible : {e}")),
-                        Err(()) => self.message = Some("L'analyse s'est arrêtée sur une erreur interne.".into()),
+                        Ok(Err(e)) => self.message = Some(tf!("Analyse impossible : {e}", "Scan failed: {e}")),
+                        Err(()) => self.message = Some(tr("L'analyse s'est arrêtée sur une erreur interne.", "The scan stopped on an internal error.").into()),
                     }
                     self.scanning = None;
                 }
@@ -223,9 +227,12 @@ impl App {
                     ui.add_space(28.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("DirScope").size(28.0).strong());
-                        ui.with_layout(Layout::right_to_left(Align::Center), theme::theme_button);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            theme::theme_button(ui);
+                            theme::language(ui);
+                        });
                     });
-                    ui.label(RichText::new("Choisissez un ou plusieurs disques, ou un dossier, pour voir ce qui prend de la place.").weak().size(15.0));
+                    ui.label(RichText::new(tr("Choisissez un ou plusieurs disques, ou un dossier, pour voir ce qui prend de la place.", "Pick one or more drives, or a folder, to see what takes up space.")).weak().size(15.0));
                     ui.add_space(18.0);
                     let columns = if width > 640.0 { 2 } else { 1 };
                     for pair in self.volumes.chunks(columns) {
@@ -250,16 +257,16 @@ impl App {
                     ui.add_space(14.0);
                     theme::card(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.strong("Un dossier précis");
+                        ui.strong(tr("Un dossier précis", "A specific folder"));
                         ui.horizontal(|ui| {
                             let room = (ui.available_width() - 220.0).max(120.0);
                             let e = ui.add(
                                 egui::TextEdit::singleline(&mut self.folder)
                                     .desired_width(room)
                                     .margin(egui::vec2(10.0, 7.0))
-                                    .hint_text("Chemin du dossier, ou déposez-le ici"),
+                                    .hint_text(tr("Chemin du dossier, ou déposez-le ici", "Folder path, or drop it here")),
                             );
-                            if ui.button("Parcourir…").clicked() {
+                            if ui.button(tr("Parcourir…", "Browse…")).clicked() {
                                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                                     self.folder = p.display().to_string();
                                     go = vec![p];
@@ -267,7 +274,7 @@ impl App {
                             }
                             let enter = e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                             let filled = !self.folder.trim().is_empty();
-                            if (theme::primary(ui, filled, "Analyser").clicked() || enter) && filled {
+                            if (theme::primary(ui, filled, tr("Analyser", "Scan")).clicked() || enter) && filled {
                                 go = vec![self.folder.trim().into()];
                             }
                         });
@@ -276,12 +283,12 @@ impl App {
                         ui.add_space(10.0);
                         theme::card(ui).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.strong("Analyse accélérée");
-                            ui.label("En administrateur, un disque NTFS entier se lit directement par sa table de fichiers.");
-                            if ui.button("Relancer en administrateur").clicked() {
+                            ui.strong(tr("Analyse accélérée", "Faster scan"));
+                            ui.label(tr("En administrateur, un disque NTFS entier se lit directement par sa table de fichiers.", "As administrator, a whole NTFS drive is read directly from its file table."));
+                            if ui.button(tr("Relancer en administrateur", "Restart as administrator")).clicked() {
                                 match sys::relaunch_elevated(&[]) {
                                     Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                                    Err(e) => self.message = Some(format!("Relance impossible : {e}")),
+                                    Err(e) => self.message = Some(tf!("Relance impossible : {e}", "Could not restart: {e}")),
                                 }
                             }
                         });
@@ -301,21 +308,21 @@ impl App {
         let all = picked.len() == self.volumes.len();
         ui.horizontal(|ui| {
             let label = match picked.len() {
-                0 => "Analyser les disques cochés".to_owned(),
-                1 => "Analyser le disque coché".to_owned(),
-                n => format!("Analyser les {n} disques ensemble"),
+                0 => tr("Analyser les disques cochés", "Scan the ticked drives").to_owned(),
+                1 => tr("Analyser le disque coché", "Scan the ticked drive").to_owned(),
+                n => tf!("Analyser les {n} disques ensemble", "Scan the {n} drives together"),
             };
             if theme::primary(ui, !picked.is_empty(), &label).clicked() {
                 *go = picked.iter().map(|v| v.path.clone()).collect();
             }
             if picked.is_empty() {
-                ui.weak("Cochez les disques à analyser en même temps.");
+                ui.weak(tr("Cochez les disques à analyser en même temps.", "Tick the drives to scan at the same time."));
             } else {
                 let used: u64 = picked.iter().map(|v| v.total.saturating_sub(v.free)).sum();
-                ui.weak(format!("{} occupés", human(used)));
+                ui.weak(tf!("{} occupés", "{} used", human(used)));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(if all { "Tout décocher" } else { "Tout cocher" }).clicked() {
+                if ui.button(if all { tr("Tout décocher", "Untick all") } else { tr("Tout cocher", "Tick all") }).clicked() {
                     self.checked.clear();
                     if !all {
                         self.checked.extend(self.volumes.iter().map(|v| v.path.clone()));
@@ -342,13 +349,13 @@ impl App {
                     let f = scan.fraction();
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.heading(if many { format!("Analyse de {} disques", scan.paths.len()) } else { format!("Analyse de {}", scan.paths[0].display()) });
-                            ui.weak(if many { "Tous en même temps".to_owned() } else { stage_text(&scan.progress[0]) });
+                            ui.heading(if many { tf!("Analyse de {} disques", "Scanning {} drives", scan.paths.len()) } else { tf!("Analyse de {}", "Scanning {}", scan.paths[0].display()) });
+                            ui.weak(if many { tr("Tous en même temps", "All at the same time").to_owned() } else { stage_text(&scan.progress[0]) });
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let r = ui.label(RichText::new(percent_text(f, scan.estimated())).size(34.0).strong());
                             if scan.estimated() {
-                                r.on_hover_text("Estimation : sans lecture NTFS directe, le contenu exact n'est connu qu'à la fin.");
+                                r.on_hover_text(tr("Estimation : sans lecture NTFS directe, le contenu exact n'est connu qu'à la fin.", "Estimate: without direct NTFS reading, the exact content is only known at the end."));
                             }
                         });
                     });
@@ -356,7 +363,7 @@ impl App {
                     ui.add_space(4.0);
                     let sum = |g: fn(&Progress) -> u64| scan.progress.iter().map(g).sum::<u64>();
                     ui.horizontal(|ui| {
-                        ui.label(format!("{} éléments", count(sum(|p| p.files.load(Relaxed) + p.dirs.load(Relaxed)))));
+                        ui.label(tf!("{} éléments", "{} items", count(sum(|p| p.files.load(Relaxed) + p.dirs.load(Relaxed)))));
                         ui.weak("·");
                         ui.label(human(sum(|p| p.bytes.load(Relaxed))));
                         ui.weak("·");
@@ -375,7 +382,7 @@ impl App {
                                     ui.weak(stage_text(p));
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         ui.strong(match p.stage() {
-                                            Stage::Failed => "Échec".into(),
+                                            Stage::Failed => tr("Échec", "Failed").into(),
                                             s => percent_text(p.fraction(), s == Stage::Folders),
                                         });
                                     });
@@ -386,8 +393,8 @@ impl App {
                     }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        stop = ui.button("Annuler").clicked();
-                        ui.weak("Rien n'est modifié sur le disque.");
+                        stop = ui.button(tr("Annuler", "Cancel")).clicked();
+                        ui.weak(tr("Rien n'est modifié sur le disque.", "Nothing is changed on the disk."));
                     });
                 });
             });
@@ -399,17 +406,17 @@ impl App {
 }
 
 fn percent_text(f: f32, estimated: bool) -> String {
-    format!("{}{:.0} %", if estimated { "≈ " } else { "" }, f * 100.0)
+    tf!("{}{:.0} %", "{}{:.0}%", if estimated { "≈ " } else { "" }, f * 100.0)
 }
 
 fn stage_text(p: &Progress) -> String {
     match p.stage() {
-        Stage::Waiting => "En attente".into(),
-        Stage::Table => "Lecture NTFS directe".into(),
-        Stage::Folders => "Parcours des dossiers".into(),
-        Stage::Building => "Classement par taille…".into(),
-        Stage::Done => format!("Terminé, {} éléments", count(p.files.load(Relaxed) + p.dirs.load(Relaxed))),
-        Stage::Failed => "Lecture impossible".into(),
+        Stage::Waiting => tr("En attente", "Waiting").into(),
+        Stage::Table => tr("Lecture NTFS directe", "Direct NTFS reading").into(),
+        Stage::Folders => tr("Parcours des dossiers", "Walking folders").into(),
+        Stage::Building => tr("Classement par taille…", "Sorting by size…").into(),
+        Stage::Done => tf!("Terminé, {} éléments", "Done, {} items", count(p.files.load(Relaxed) + p.dirs.load(Relaxed))),
+        Stage::Failed => tr("Lecture impossible", "Cannot be read").into(),
     }
 }
 
@@ -433,7 +440,7 @@ impl eframe::App for App {
             egui::TopBottomPanel::top("message").show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.colored_label(ui.visuals().warn_fg_color, m);
-                    if ui.small_button("Fermer").clicked() {
+                    if ui.small_button(tr("Fermer", "Close")).clicked() {
                         self.message = None;
                     }
                 });
@@ -486,6 +493,7 @@ impl Results {
             weight: Weight::Alloc,
             highlight: None,
             map: MapView::default(),
+            assistant: None,
         };
         r.stats = r.tree.ext_stats();
         r.colors = map::ext_colors(&r.tree, &r.stats);
@@ -551,8 +559,8 @@ impl Results {
                     match r {
                         Ok(Ok(g)) => self.dupes = Some(g),
                         Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
-                        Ok(Err(e)) => *message = Some(format!("Recherche de doublons impossible : {e}")),
-                        Err(()) => *message = Some("La recherche de doublons s'est arrêtée sur une erreur interne.".into()),
+                        Ok(Err(e)) => *message = Some(tf!("Recherche de doublons impossible : {e}", "Duplicate search failed: {e}")),
+                        Err(()) => *message = Some(tr("La recherche de doublons s'est arrêtée sur une erreur interne.", "The duplicate search stopped on an internal error.").into()),
                     }
                     self.dupe_job = None;
                     self.flatten_dupes();
@@ -567,11 +575,11 @@ impl Results {
                 let gone = matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == io::ErrorKind::NotFound);
                 match r {
                     Ok(Err(e)) if forever && !gone && self.tree.nodes[i as usize].is_dir() => {
-                        *message = Some(format!("{} : {e}. Une partie a pu être détruite, actualisez l'analyse (F5).", path.display()));
+                        *message = Some(tf!("{} : {e}. Une partie a pu être détruite, actualisez l'analyse (F5).", "{}: {e}. Part of it may have been destroyed, refresh the scan (F5).", path.display()));
                     }
                     Ok(Err(e)) => *message = Some(format!("{} : {e}", path.display())),
-                    Err(()) => *message = Some("La suppression s'est arrêtée sur une erreur interne.".into()),
-                    Ok(Ok(())) if !gone => *message = Some(format!("{} est toujours présent.", path.display())),
+                    Err(()) => *message = Some(tr("La suppression s'est arrêtée sur une erreur interne.", "The deletion stopped on an internal error.").into()),
+                    Ok(Ok(())) if !gone => *message = Some(tf!("{} est toujours présent.", "{} is still there.", path.display())),
                     _ => {}
                 }
                 if gone {
@@ -605,6 +613,11 @@ impl Results {
         self.refresh();
     }
 
+    /// Une fenêtre attend une réponse : le clavier ne doit pas agir derrière elle.
+    fn modal(&self) -> bool {
+        self.confirm.is_some() || self.assistant.is_some()
+    }
+
     fn busy(&self) -> bool {
         self.dupe_job.is_some() || self.trash_job.is_some()
     }
@@ -616,11 +629,12 @@ impl Results {
             (i.consume_key(egui::Modifiers::COMMAND, egui::Key::F), i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
         });
         ui.horizontal(|ui| {
-            *home = theme::icon(ui, free, "🏠", "Accueil").clicked();
-            if theme::icon(ui, free, "⟲", "Actualiser (F5)").clicked() || (refresh && free) {
+            ui.set_min_height(36.0);
+            *home = theme::icon(ui, free, "🏠", tr("Accueil", "Home")).clicked();
+            if theme::icon(ui, free, "⟲", tr("Actualiser (F5)", "Refresh (F5)")).clicked() || (refresh && free) {
                 *again = Some(self.paths.clone());
             }
-            if theme::icon(ui, true, "💾", "Exporter en CSV").clicked() {
+            if theme::icon(ui, true, "💾", tr("Exporter en CSV", "Export as CSV")).clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_file_name("dirscope.csv").save_file() {
                     let r = std::fs::File::create(&p).and_then(|f| {
                         let mut w = io::BufWriter::new(f);
@@ -628,14 +642,26 @@ impl Results {
                         io::Write::flush(&mut w)
                     });
                     *message = Some(match r {
-                        Ok(()) => format!("Export écrit dans {}", p.display()),
-                        Err(e) => format!("Export impossible : {e}"),
+                        Ok(()) => tf!("Export écrit dans {}", "Export written to {}", p.display()),
+                        Err(e) => tf!("Export impossible : {e}", "Export failed: {e}"),
                     });
                 }
             }
+            let on = settings::map();
+            let tip = if on { tr("Masquer la carte (Ctrl+M)", "Hide the map (Ctrl+M)") } else { tr("Afficher la carte (Ctrl+M)", "Show the map (Ctrl+M)") };
+            let key = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::M));
+            if ui.add(egui::Button::new(tr("Carte", "Map")).selected(on).min_size(egui::vec2(0.0, 30.0))).on_hover_text(tip).clicked() || key {
+                settings::set_map(!on);
+                self.highlight = None;
+            }
+            let ask = egui::Button::new(tr("✨ IA", "✨ AI")).min_size(egui::vec2(0.0, 30.0));
+            if ui.add_enabled(free, ask).on_hover_text(tr("Demander conseil à une IA sur cette analyse", "Ask an AI for advice about this analysis")).clicked() {
+                self.assistant = Some(Assistant::new());
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme::theme_button(ui);
-                if !self.query.is_empty() && ui.small_button("Effacer").clicked() {
+                theme::language(ui);
+                if !self.query.is_empty() && ui.small_button(tr("Effacer", "Clear")).clicked() {
                     self.query.clear();
                     self.found.clear();
                     self.tab = Tab::Tree;
@@ -645,7 +671,7 @@ impl Results {
                         .id_salt("recherche")
                         .desired_width(240.0)
                         .margin(egui::vec2(10.0, 6.0))
-                        .hint_text("🔍 Rechercher un nom (Ctrl+F)"),
+                        .hint_text(tr("🔍 Rechercher un nom (Ctrl+F)", "🔍 Search by name (Ctrl+F)")),
                 );
                 if find {
                     e.request_focus();
@@ -679,40 +705,40 @@ impl Results {
         theme::card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                figure(ui, human(r.alloc), "sur le disque");
-                figure(ui, count(r.files as u64), "fichiers");
-                figure(ui, count(self.dirs), "dossiers");
+                figure(ui, human(r.alloc), tr("sur le disque", "on disk"));
+                figure(ui, count(r.files as u64), tr("fichiers", "files"));
+                figure(ui, count(self.dirs), tr("dossiers", "folders"));
                 let secs = self.elapsed.as_secs_f32();
                 let reports = || self.scans.iter().filter_map(|s| s.1.as_ref().ok().map(|r| (&s.0, r)));
                 let direct = reports().filter(|r| r.1.engine == Engine::Mft).count();
                 let how = match direct {
-                    0 => "parcours des dossiers",
-                    n if n == reports().count() => "lecture NTFS directe",
-                    _ => "lecture directe et parcours",
+                    0 => tr("parcours des dossiers", "folder walk"),
+                    n if n == reports().count() => tr("lecture NTFS directe", "direct NTFS reading"),
+                    _ => tr("lecture directe et parcours", "direct reading and walk"),
                 };
-                figure(ui, format!("{secs:.2} s").replace('.', ","), how);
+                figure(ui, decimal(format!("{secs:.2} s")), how);
                 if let Some((total, free)) = self.space {
                     ui.vertical(|ui| {
-                        ui.label(format!("{} libres sur {}", human(free), human(total)));
+                        ui.label(tf!("{} libres sur {}", "{} free of {}", human(free), human(total)));
                         theme::usage(ui, total.saturating_sub(free), total, 210.0);
                     });
                     let gap = (total - free.min(total)).saturating_sub(r.alloc);
                     if gap > total / 100 {
                         ui.add_space(12.0);
-                        figure(ui, human(gap), "non attribués");
+                        figure(ui, human(gap), tr("non attribués", "unaccounted for"));
                     }
                 }
                 ui.vertical(|ui| {
                     let errors: u64 = reports().map(|r| r.1.errors).sum();
                     if errors > 0 {
                         let s = if errors > 1 { "s" } else { "" };
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("{} dossier{s} illisible{s}", count(errors)))
-                            .on_hover_text("Les droits actuels ne permettent pas de les ouvrir : leur taille n'est pas comptée.");
+                        ui.colored_label(ui.visuals().warn_fg_color, tf!("{} dossier{s} illisible{s}", "{} unreadable folder{s}", count(errors)))
+                            .on_hover_text(tr("Les droits actuels ne permettent pas de les ouvrir : leur taille n'est pas comptée.", "Current permissions do not allow opening them: their size is not counted."));
                     }
                     let why: Vec<String> =
                         reports().filter_map(|(p, r)| r.fallback.as_ref().map(|w| format!("{} : {w}", p.display()))).collect();
                     if !why.is_empty() {
-                        ui.weak("Lecture NTFS directe indisponible").on_hover_text(why.join("\n"));
+                        ui.weak(tr("Lecture NTFS directe indisponible", "Direct NTFS reading unavailable")).on_hover_text(why.join("\n"));
                     }
                 });
             });
@@ -725,34 +751,34 @@ impl Results {
         ui.horizontal(|ui| {
             if let Some(job) = &self.trash_job {
                 ui.spinner();
-                ui.label(if job.2 { "Suppression définitive…" } else { "Mise à la corbeille…" });
+                ui.label(if job.2 { tr("Suppression définitive…", "Deleting permanently…") } else { tr("Mise à la corbeille…", "Moving to the Recycle Bin…") });
                 return;
             }
             let Some(i) = self.selected else {
-                ui.weak("Sélectionnez un élément dans la liste ou sur la carte pour l'ouvrir, le localiser ou le supprimer.");
+                ui.weak(tr("Sélectionnez un élément dans la liste ou sur la carte pour l'ouvrir, le localiser ou le supprimer.", "Select an item in the list or on the map to open, locate or delete it."));
                 return;
             };
             let n = self.tree.nodes[i as usize];
             let real = !n.has(F_META);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if advice::is_protected(&self.tree, i) {
-                    ui.weak("🔒 Protégé").on_hover_text("Windows, logiciel installé ou dossier d'organisation : DirScope n'y touche pas.");
+                    ui.weak(tr("🔒 Protégé", "🔒 Protected")).on_hover_text(tr("Windows, logiciel installé ou dossier d'organisation : DirScope n'y touche pas.", "Windows, installed software or standard folder: DirScope leaves it alone."));
                 } else {
-                    if theme::danger(ui, self.deletable(i), "Détruire…").on_hover_text("Suppression définitive, sans corbeille (Maj+Suppr)").clicked() {
+                    if theme::danger(ui, self.deletable(i), tr("Détruire…", "Destroy…")).on_hover_text(tr("Suppression définitive, sans corbeille (Maj+Suppr)", "Permanent deletion, bypassing the Recycle Bin (Shift+Del)")).clicked() {
                         *cmd = Some(Cmd::Destroy(i));
                     }
-                    if ui.add_enabled(self.deletable(i), egui::Button::new("🗑 Corbeille…")).on_hover_text("Touche Suppr").clicked() {
+                    if ui.add_enabled(self.deletable(i), egui::Button::new(tr("🗑 Corbeille…", "🗑 Recycle Bin…"))).on_hover_text(tr("Touche Suppr", "Del key")).clicked() {
                         *cmd = Some(Cmd::Trash(i));
                     }
                 }
                 let place = i != 0 || !self.tree.is_combined();
-                if ui.add_enabled(place, egui::Button::new("Copier le chemin")).clicked() {
+                if ui.add_enabled(place, egui::Button::new(tr("Copier le chemin", "Copy path"))).clicked() {
                     *cmd = Some(Cmd::Copy(i));
                 }
-                if ui.add_enabled(real, egui::Button::new("Localiser")).on_hover_text("Afficher dans l'explorateur").clicked() {
+                if ui.add_enabled(real, egui::Button::new(tr("Localiser", "Locate"))).on_hover_text(tr("Afficher dans l'explorateur", "Show in Explorer")).clicked() {
                     *cmd = Some(Cmd::Reveal(i));
                 }
-                if ui.add_enabled(real, egui::Button::new("Ouvrir")).clicked() {
+                if ui.add_enabled(real, egui::Button::new(tr("Ouvrir", "Open"))).clicked() {
                     *cmd = Some(Cmd::Open(i));
                 }
                 ui.strong(human(n.alloc));
@@ -767,30 +793,32 @@ impl Results {
     fn show(&mut self, ctx: &egui::Context, message: &mut Option<String>) {
         let mut cmd = None;
         egui::TopBottomPanel::bottom("selection").show(ctx, |ui| self.selection_bar(ui, &mut cmd));
-        egui::TopBottomPanel::bottom("carte").resizable(true).default_height(330.0).min_height(120.0).show(ctx, |ui| self.map_panel(ui, &mut cmd));
+        if settings::map() {
+            egui::TopBottomPanel::bottom("carte").resizable(true).default_height(330.0).min_height(120.0).show(ctx, |ui| self.map_panel(ui, &mut cmd));
+        }
         egui::SidePanel::right("types").resizable(true).default_width(270.0).show(ctx, |ui| self.types(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
             theme::segmented(
                 ui,
                 &mut self.tab,
-                &[(Tab::Tree, "Arborescence"), (Tab::Top, "Plus gros fichiers"), (Tab::Unused, "Inutilisés"), (Tab::Dupes, "Doublons"), (Tab::Search, "Recherche")],
+                &[(Tab::Tree, tr("Arborescence", "Tree")), (Tab::Top, tr("Plus gros fichiers", "Largest files")), (Tab::Unused, tr("Inutilisés", "Unused")), (Tab::Dupes, tr("Doublons", "Duplicates")), (Tab::Search, tr("Recherche", "Search"))],
             );
             ui.add_space(4.0);
             match self.tab {
                 Tab::Tree => self.tree_table(ui, &mut cmd),
                 Tab::Top => self.flat_table(ui, false, &mut cmd),
                 Tab::Search if self.query.is_empty() => {
-                    ui.weak("Saisissez un nom dans la barre du haut.");
+                    ui.weak(tr("Saisissez un nom dans la barre du haut.", "Type a name in the bar at the top."));
                 }
                 Tab::Search if self.found.is_empty() => {
-                    ui.weak("Aucun élément ne porte ce nom.");
+                    ui.weak(tr("Aucun élément ne porte ce nom.", "No item has this name."));
                 }
                 Tab::Search => self.flat_table(ui, true, &mut cmd),
                 Tab::Unused => self.unused_panel(ui, &mut cmd),
                 Tab::Dupes => self.dupes_panel(ui, &mut cmd),
             }
         });
-        if self.confirm.is_none() && !ctx.wants_keyboard_input() {
+        if !self.modal() && !ctx.wants_keyboard_input() {
             let (back, esc) = ctx.input(|i| (i.key_pressed(egui::Key::Backspace), i.key_pressed(egui::Key::Escape)));
             let up = self.tree.nodes[self.zoom as usize].parent;
             if back && up != NONE {
@@ -801,7 +829,7 @@ impl Results {
                 self.highlight = None;
             }
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && !ctx.wants_keyboard_input() && self.confirm.is_none() {
+        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && !ctx.wants_keyboard_input() && !self.modal() {
             if let Some(s) = self.selected.filter(|&s| self.deletable(s)) {
                 cmd = Some(if ctx.input(|i| i.modifiers.shift) { Cmd::Destroy(s) } else { Cmd::Trash(s) });
             }
@@ -810,6 +838,9 @@ impl Results {
             self.run(ctx, c, message);
         }
         self.confirm_window(ctx);
+        if self.assistant.as_mut().is_some_and(|a| a.show(ctx, &self.tree, self.space)) {
+            self.assistant = None;
+        }
     }
 
     fn deletable(&self, i: u32) -> bool {
@@ -830,12 +861,13 @@ impl Results {
                 Ok(())
             }
             Cmd::Zoom(i) => {
+                settings::set_map(true);
                 self.zoom = i;
                 Ok(())
             }
         };
         if let Err(e) = r {
-            *message = Some(format!("Action impossible : {e}"));
+            *message = Some(tf!("Action impossible : {e}", "Action failed: {e}"));
         }
     }
 
@@ -847,11 +879,11 @@ impl Results {
         let mut choice = None;
         let modal = egui::Modal::new("corbeille".into()).show(ctx, |ui| {
             ui.set_max_width(540.0);
-            ui.heading(if forever { "Détruire définitivement ?" } else { "Mettre à la corbeille ?" });
+            ui.heading(if forever { tr("Détruire définitivement ?", "Destroy permanently?") } else { tr("Mettre à la corbeille ?", "Move to the Recycle Bin?") });
             ui.add_space(6.0);
             ui.label(RichText::new(self.tree.display_path(i)).monospace());
             ui.label(if n.is_dir() {
-                format!("Dossier de {} fichier{}, {}", count(n.files as u64), if n.files > 1 { "s" } else { "" }, human(n.alloc))
+                tf!("Dossier de {} fichier{}, {}", "Folder with {} file{}, {}", count(n.files as u64), if n.files > 1 { "s" } else { "" }, human(n.alloc))
             } else {
                 human(n.alloc)
             });
@@ -867,21 +899,21 @@ impl Results {
             }
             ui.add_space(6.0);
             if forever {
-                ui.colored_label(theme::risk_color(ui, Risk::High), "⚠ Irréversible : l'élément ne passera pas par la corbeille.");
-                ui.weak("L'espace est libéré tout de suite.");
+                ui.colored_label(theme::risk_color(ui, Risk::High), tr("⚠ Irréversible : l'élément ne passera pas par la corbeille.", "⚠ Cannot be undone: the item will not go to the Recycle Bin."));
+                ui.weak(tr("L'espace est libéré tout de suite.", "The space is freed right away."));
             } else {
-                ui.weak("Vous pourrez le restaurer depuis la corbeille. L'espace sera libéré quand elle sera vidée.");
+                ui.weak(tr("Vous pourrez le restaurer depuis la corbeille. L'espace sera libéré quand elle sera vidée.", "You can restore it from the Recycle Bin. The space is freed when the bin is emptied."));
             }
             if ask {
-                let text = if forever { "J'ai vérifié le contenu et je veux le détruire" } else { "J'ai vérifié le contenu et je veux le supprimer" };
+                let text = if forever { tr("J'ai vérifié le contenu et je veux le détruire", "I have checked the content and want to destroy it") } else { tr("J'ai vérifié le contenu et je veux le supprimer", "I have checked the content and want to delete it") };
                 theme::checkbox(ui, &mut c.checked, text);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if theme::danger(ui, !ask || c.checked, if forever { "Détruire" } else { "Mettre à la corbeille" }).clicked() {
+                if theme::danger(ui, !ask || c.checked, if forever { tr("Détruire", "Destroy") } else { tr("Mettre à la corbeille", "Move to the Recycle Bin") }).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Annuler").clicked() {
+                if ui.button(tr("Annuler", "Cancel")).clicked() {
                     choice = Some(false);
                 }
             });
@@ -910,16 +942,16 @@ impl Results {
 
     fn unused_panel(&mut self, ui: &mut egui::Ui, cmd: &mut Option<Cmd>) {
         ui.horizontal(|ui| {
-            ui.label("Sans activité depuis");
+            ui.label(tr("Sans activité depuis", "No activity for"));
             let before = self.unused_days;
-            theme::segmented(ui, &mut self.unused_days, &[(182, "6 mois"), (365, "1 an"), (730, "2 ans"), (1825, "5 ans")]);
+            theme::segmented(ui, &mut self.unused_days, &[(182, tr("6 mois", "6 months")), (365, tr("1 an", "1 year")), (730, tr("2 ans", "2 years")), (1825, tr("5 ans", "5 years"))]);
             if before != self.unused_days {
                 self.unused = None;
             }
             ui.add_space(10.0);
-            ui.label("Trier par");
+            ui.label(tr("Trier par", "Sort by"));
             let order = self.unused_order;
-            theme::segmented(ui, &mut self.unused_order, &[(Order::Index, "Indice"), (Order::Size, "Taille"), (Order::Age, "Ancienneté")]);
+            theme::segmented(ui, &mut self.unused_order, &[(Order::Index, tr("Indice", "Index")), (Order::Size, tr("Taille", "Size")), (Order::Age, tr("Ancienneté", "Age"))]);
             if self.unused.is_none() || order != self.unused_order {
                 let tree = &self.tree;
                 let mut l = self.unused.take().unwrap_or_else(|| advice::suggest(tree, self.unused_days, 1 << 20));
@@ -940,17 +972,17 @@ impl Results {
         let total: u64 = list.iter().map(|s| self.tree.nodes[s.node as usize].alloc).sum();
         ui.horizontal_wrapped(|ui| {
             if list.is_empty() {
-                ui.label("Rien d'au moins 1 Mio n'est délaissé depuis aussi longtemps.");
+                ui.label(tr("Rien d'au moins 1 Mio n'est délaissé depuis aussi longtemps.", "Nothing of at least 1 MiB has been left unused for that long."));
             } else {
                 ui.strong(human(total));
-                ui.label(format!("dans {} élément{}. Rien n'est supprimé sans votre accord.", count(list.len() as u64), if list.len() > 1 { "s" } else { "" }));
+                ui.label(tf!("dans {} élément{}. Rien n'est supprimé sans votre accord.", "in {} item{}. Nothing is deleted without your approval.", count(list.len() as u64), if list.len() > 1 { "s" } else { "" }));
             }
-            ui.weak("🔒 Windows et Program Files exclus");
+            ui.weak(tr("🔒 Windows et Program Files exclus", "🔒 Windows and Program Files excluded"));
             if self.tracks_access == Some(false) {
-                ui.colored_label(ui.visuals().warn_fg_color, "⚠ Ouvertures non enregistrées")
-                    .on_hover_text("Ce PC ne note pas la date d'ouverture des fichiers. L'indice repose sur leur création et leur modification : un fichier seulement consulté peut paraître inutilisé.");
+                ui.colored_label(ui.visuals().warn_fg_color, tr("⚠ Ouvertures non enregistrées", "⚠ File openings not recorded"))
+                    .on_hover_text(tr("Ce PC ne note pas la date d'ouverture des fichiers. L'indice repose sur leur création et leur modification : un fichier seulement consulté peut paraître inutilisé.", "This PC does not record when files are opened. The index relies on creation and modification dates: a file that is only read may look unused."));
             } else {
-                ui.weak("· Comment est-ce calculé ?").on_hover_text("Dernier signe d'activité : la plus récente des dates d'ouverture, de modification et de création. Un antivirus ou une sauvegarde peut rajeunir un fichier.");
+                ui.weak(tr("· Comment est-ce calculé ?", "· How is this calculated?")).on_hover_text(tr("Dernier signe d'activité : la plus récente des dates d'ouverture, de modification et de création. Un antivirus ou une sauvegarde peut rajeunir un fichier.", "Last sign of activity: the most recent of the opening, modification and creation dates. An antivirus or a backup can make a file look more recent."));
             }
         });
         if list.is_empty() {
@@ -966,12 +998,12 @@ impl Results {
             .column(Column::initial(104.0))
             .column(Column::initial(160.0).clip(true))
             .header(26.0, |mut h| {
-                header(&mut h, "Indice", false);
-                header(&mut h, "Élément", false);
-                header(&mut h, "Sur disque", true);
-                header(&mut h, "Inactif depuis", true);
-                header(&mut h, "Avis", false);
-                header(&mut h, "Nature", false);
+                header(&mut h, tr("Indice", "Index"), false);
+                header(&mut h, tr("Élément", "Item"), false);
+                header(&mut h, tr("Sur disque", "On disk"), true);
+                header(&mut h, tr("Inactif depuis", "Inactive for"), true);
+                header(&mut h, tr("Avis", "Rating"), false);
+                header(&mut h, tr("Nature", "Kind"), false);
             })
             .body(|b| {
                 b.rows(26.0, list.len(), |mut row| {
@@ -989,8 +1021,8 @@ impl Results {
                     });
                     let r = row.response().on_hover_ui(|ui| {
                         ui.set_max_width(420.0);
-                        ui.strong(format!("Indice {} sur 100", s.index));
-                        ui.label(format!("Dernier signe d'activité : {}", date(n.used_day as u32 * 86_400)));
+                        ui.strong(tf!("Indice {} sur 100", "Index {} out of 100", s.index));
+                        ui.label(tf!("Dernier signe d'activité : {}", "Last sign of activity: {}", date(n.used_day as u32 * 86_400)));
                         ui.label(s.advice.kind.advice());
                         for (_, w) in warnings(&self.tree, &s.advice) {
                             ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {w}"));
@@ -1011,7 +1043,7 @@ impl Results {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                theme::segmented(ui, &mut self.weight, &[(Weight::Alloc, "Sur disque"), (Weight::Logical, "Logique")]);
+                theme::segmented(ui, &mut self.weight, &[(Weight::Alloc, tr("Sur disque", "On disk")), (Weight::Logical, tr("Logique", "Logical"))]);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     // Fil d'Ariane : les premiers niveaux cèdent la place si le chemin est long.
                     let mut chain = vec![];
@@ -1067,8 +1099,8 @@ impl Results {
     fn types(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.strong("Types de fichiers").on_hover_text("Cliquez sur un type pour le faire ressortir sur la carte");
-            if self.highlight.is_some() && ui.small_button("Tout afficher").clicked() {
+            ui.strong(tr("Types de fichiers", "File types")).on_hover_text(tr("Cliquez sur un type pour le faire ressortir sur la carte", "Click a type to highlight it on the map"));
+            if self.highlight.is_some() && ui.small_button(tr("Tout afficher", "Show all")).clicked() {
                 self.highlight = None;
             }
         });
@@ -1082,8 +1114,8 @@ impl Results {
             .header(26.0, |mut h| {
                 h.col(|_| {});
                 header(&mut h, "Type", false);
-                header(&mut h, "Taille", true);
-                header(&mut h, "Part", true);
+                header(&mut h, tr("Taille", "Size"), true);
+                header(&mut h, tr("Part", "Share"), true);
             })
             .body(|b| {
                 b.rows(26.0, self.stats.len(), |mut row| {
@@ -1096,16 +1128,16 @@ impl Results {
                     });
                     row.col(|ui| {
                         let n = self.tree.ext_name(s.ext);
-                        ui.label(if n.is_empty() { "sans extension".into() } else { format!(".{n}") });
+                        ui.label(if n.is_empty() { tr("sans extension", "no extension").into() } else { format!(".{n}") });
                     });
                     right(&mut row, human(s.alloc));
                     right(&mut row, percent(s.alloc, total));
-                    if row.response().on_hover_text(format!("{} fichiers", count(s.files))).clicked() {
+                    if row.response().on_hover_text(tf!("{} fichiers", "{} files", count(s.files))).clicked() {
                         toggle = Some(s.ext);
                     }
                 });
             });
-        if let Some(e) = toggle {
+        if let Some(e) = toggle.filter(|_| settings::map()) {
             self.highlight = if self.highlight == Some(e) { None } else { Some(e) };
         }
     }
@@ -1113,7 +1145,7 @@ impl Results {
     fn tree_table(&mut self, ui: &mut egui::Ui, cmd: &mut Option<Cmd>) {
         let (mut toggle, mut pick) = (None, None);
         // Navigation au clavier
-        if let Some(s) = self.selected.filter(|_| !ui.ctx().wants_keyboard_input() && self.confirm.is_none()) {
+        if let Some(s) = self.selected.filter(|_| !ui.ctx().wants_keyboard_input() && !self.modal()) {
             let step = |k| ui.input(|i| i.key_pressed(k));
             let open = self.tree.nodes[s as usize].has(F_EXPANDED);
             let at = self.rows.iter().position(|r| r.0 == s);
@@ -1145,12 +1177,12 @@ impl Results {
         }
         let can = self.selected.is_some_and(|s| self.deletable(s));
         t.header(26.0, |mut h| {
-            header(&mut h, "Nom", false);
-            header(&mut h, "Part du dossier", false);
-            header(&mut h, "Sur disque", true);
-            header(&mut h, "Logique", true);
-            header(&mut h, "Fichiers", true);
-            header(&mut h, "Modifié", true);
+            header(&mut h, tr("Nom", "Name"), false);
+            header(&mut h, tr("Part du dossier", "Share of folder"), false);
+            header(&mut h, tr("Sur disque", "On disk"), true);
+            header(&mut h, tr("Logique", "Logical"), true);
+            header(&mut h, tr("Fichiers", "Files"), true);
+            header(&mut h, tr("Modifié", "Modified"), true);
         })
         .body(|b| {
             b.rows(26.0, self.rows.len(), |mut row| {
@@ -1200,7 +1232,7 @@ impl Results {
         let can = self.selected.is_some_and(|s| self.deletable(s));
         let mut pick = None;
         if search && list.len() == TOP {
-            ui.weak(format!("Les {TOP} plus gros résultats sont affichés."));
+            ui.weak(tf!("Les {TOP} plus gros résultats sont affichés.", "The {TOP} largest results are shown."));
         }
         table(ui, "t_liste")
             .column(Column::remainder().at_least(200.0).clip(true))
@@ -1209,10 +1241,10 @@ impl Results {
             .column(Column::initial(84.0))
             .sense(Sense::click())
             .header(26.0, |mut h| {
-                header(&mut h, "Chemin", false);
-                header(&mut h, "Sur disque", true);
-                header(&mut h, "Logique", true);
-                header(&mut h, "Modifié", true);
+                header(&mut h, tr("Chemin", "Path"), false);
+                header(&mut h, tr("Sur disque", "On disk"), true);
+                header(&mut h, tr("Logique", "Logical"), true);
+                header(&mut h, tr("Modifié", "Modified"), true);
             })
             .body(|b| {
                 b.rows(26.0, list.len(), |mut row| {
@@ -1238,22 +1270,22 @@ impl Results {
     fn dupes_panel(&mut self, ui: &mut egui::Ui, cmd: &mut Option<Cmd>) {
         if let Some(j) = &self.dupe_job {
             let (d, t) = (j.progress.done.load(Relaxed), j.progress.total.load(Relaxed));
-            ui.label("Comparaison du contenu des fichiers de même taille…");
-            ui.add(egui::ProgressBar::new(d as f32 / t.max(1) as f32).desired_width(420.0).text(format!("{} sur {}", human(d), human(t))));
-            if ui.button("Annuler").clicked() {
+            ui.label(tr("Comparaison du contenu des fichiers de même taille…", "Comparing the content of files of the same size…"));
+            ui.add(egui::ProgressBar::new(d as f32 / t.max(1) as f32).desired_width(420.0).text(tf!("{} sur {}", "{} of {}", human(d), human(t))));
+            if ui.button(tr("Annuler", "Cancel")).clicked() {
                 self.dupe_job = None;
             }
             return;
         }
         ui.horizontal(|ui| {
-            if theme::primary(ui, !self.busy(), "Chercher les doublons").clicked() {
+            if theme::primary(ui, !self.busy(), tr("Chercher les doublons", "Find duplicates")).clicked() {
                 let t = self.tree.clone();
                 self.dupe_job = Some(Job::spawn(ui.ctx(), move |p| dupes::find(&t, 0, 1 << 20, 0, p)));
             }
             match &self.dupes {
-                None => ui.weak("Fichiers d'au moins 1 Mio. Les fichiers en ligne (OneDrive…) ne sont pas téléchargés."),
-                Some(d) if d.is_empty() => ui.label("Aucun doublon."),
-                Some(d) => ui.label(format!("{} groupe{}, {} récupérables", count(d.len() as u64), if d.len() > 1 { "s" } else { "" }, human(d.iter().map(|g| g.wasted()).sum()))),
+                None => ui.weak(tr("Fichiers d'au moins 1 Mio. Les fichiers en ligne (OneDrive…) ne sont pas téléchargés.", "Files of at least 1 MiB. Online files (OneDrive…) are not downloaded.")),
+                Some(d) if d.is_empty() => ui.label(tr("Aucun doublon.", "No duplicates.")),
+                Some(d) => ui.label(tf!("{} groupe{}, {} récupérables", "{} group{}, {} recoverable", count(d.len() as u64), if d.len() > 1 { "s" } else { "" }, human(d.iter().map(|g| g.wasted()).sum()))),
             };
         });
         let Some(groups) = &self.dupes else { return };
@@ -1264,8 +1296,8 @@ impl Results {
             .column(Column::initial(100.0))
             .sense(Sense::click())
             .header(26.0, |mut h| {
-                header(&mut h, "Fichiers identiques", false);
-                header(&mut h, "Récupérable", true);
+                header(&mut h, tr("Fichiers identiques", "Identical files"), false);
+                header(&mut h, tr("Récupérable", "Recoverable"), true);
             })
             .body(|b| {
                 b.rows(26.0, self.dupe_rows.len(), |mut row| {
@@ -1273,7 +1305,7 @@ impl Results {
                     let g = &groups[g as usize];
                     if i == NONE {
                         row.col(|ui| {
-                            ui.strong(format!("{} exemplaires de {}", g.files.len(), human(g.size)));
+                            ui.strong(tf!("{} exemplaires de {}", "{} copies of {}", g.files.len(), human(g.size)));
                         });
                         right(&mut row, human(g.wasted()));
                         return;
@@ -1307,15 +1339,15 @@ fn volume_card(ui: &mut egui::Ui, v: &sys::Volume, on: &mut bool) -> bool {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                theme::checkbox(ui, on, RichText::new(v.path.display().to_string()).size(17.0).strong()).on_hover_text("Cocher pour analyser plusieurs disques ensemble");
+                theme::checkbox(ui, on, RichText::new(v.path.display().to_string()).size(17.0).strong()).on_hover_text(tr("Cocher pour analyser plusieurs disques ensemble", "Tick to scan several drives together"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(&v.fs).small().weak()));
             });
-            ui.add(egui::Label::new(RichText::new(if v.label.is_empty() { "Disque local" } else { &v.label }).weak()).truncate());
+            ui.add(egui::Label::new(RichText::new(if v.label.is_empty() { tr("Disque local", "Local disk") } else { &v.label }).weak()).truncate());
             ui.add_space(4.0);
             theme::usage(ui, v.total.saturating_sub(v.free), v.total, ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(format!("{} libres sur {}", human(v.free), human(v.total)));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button("Analyser").on_hover_text("Ce disque seulement").clicked()).inner
+                ui.label(tf!("{} libres sur {}", "{} free of {}", human(v.free), human(v.total)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button(tr("Analyser", "Scan")).on_hover_text(tr("Ce disque seulement", "This drive only")).clicked()).inner
             })
             .inner
         })
@@ -1324,11 +1356,12 @@ fn volume_card(ui: &mut egui::Ui, v: &sys::Volume, on: &mut bool) -> bool {
 
 /// « 3 ans », « 8 mois »
 fn age(days: u16) -> String {
+    let years = || format!("{:.1}", days as f32 / 365.0).replace(".0", "");
     match days {
-        0..=1 => format!("{days} jour"),
-        2..=59 => format!("{days} jours"),
-        60..=729 => format!("{} mois", days as u32 * 12 / 365),
-        _ => format!("{:.1} ans", days as f32 / 365.0).replace(".0", "").replace('.', ","),
+        0..=1 => tf!("{days} jour", "{days} day"),
+        2..=59 => tf!("{days} jours", "{days} days"),
+        60..=729 => tf!("{} mois", "{} months", days as u32 * 12 / 365),
+        _ => tf!("{} ans", "{} years", decimal(years())),
     }
 }
 
@@ -1336,22 +1369,27 @@ fn age(days: u16) -> String {
 fn warnings(tree: &Tree, a: &Advice) -> Vec<(bool, String)> {
     let mut w = vec![];
     let s = |n: u32| if n > 1 { "s" } else { "" };
-    if a.sensitive > 0 {
-        let e = a.example.map_or_else(String::new, |e| format!(", dont « {} »", tree.display_name(e)));
-        w.push((true, format!("{} fichier{} peut-être sensible{} (identité, argent, mots de passe…){e}", a.sensitive, s(a.sensitive), s(a.sensitive))));
+    let (n, p) = (a.sensitive, s(a.sensitive));
+    if n > 0 {
+        let e = a.example.map_or_else(String::new, |e| tf!(", dont « {} »", ", including “{}”", tree.display_name(e)));
+        w.push((true, tf!("{n} fichier{p} peut-être sensible{p} (identité, argent, mots de passe…){e}", "{n} possibly sensitive file{p} (identity, money, passwords…){e}")));
     }
-    if a.system > 0 {
-        w.push((true, format!("{} fichier{} marqué{} « système » par Windows", a.system, s(a.system), s(a.system))));
+    let (n, p) = (a.system, s(a.system));
+    if n > 0 {
+        w.push((true, tf!("{n} fichier{p} marqué{p} « système » par Windows", "{n} file{p} marked “system” by Windows")));
     }
-    if a.unreadable > 0 {
-        w.push((true, format!("{} dossier{} illisible{} : leur contenu n'a pas pu être vérifié", a.unreadable, s(a.unreadable), s(a.unreadable))));
+    let (n, p) = (a.unreadable, s(a.unreadable));
+    if n > 0 {
+        w.push((true, tf!("{n} dossier{p} illisible{p} : leur contenu n'a pas pu être vérifié", "{n} unreadable folder{p}: their content could not be checked")));
     }
-    if a.cloud > 0 {
-        w.push((false, format!("{} fichier{} en ligne : la copie du cloud sera supprimée aussi", a.cloud, s(a.cloud))));
+    let (n, p) = (a.cloud, s(a.cloud));
+    if n > 0 {
+        w.push((false, tf!("{n} fichier{p} en ligne : la copie du cloud sera supprimée aussi", "{n} online file{p}: the cloud copy will be deleted too")));
     }
     match a.idle {
-        Some(d) if d < 90 => w.push((false, if d == 0 { "Utilisé aujourd'hui".into() } else { format!("Utilisé il y a {}", age(d)) })),
-        None => w.push((false, "Date de dernière utilisation inconnue".into())),
+        Some(0) => w.push((false, tr("Utilisé aujourd'hui", "Used today").into())),
+        Some(d) if d < 90 => w.push((false, tf!("Utilisé il y a {}", "Used {} ago", age(d)))),
+        None => w.push((false, tr("Date de dernière utilisation inconnue", "Date of last use unknown").into())),
         _ => {}
     }
     w
@@ -1359,9 +1397,9 @@ fn warnings(tree: &Tree, a: &Advice) -> Vec<(bool, String)> {
 
 fn risk_pill(ui: &mut egui::Ui, r: Risk) {
     let text = match r {
-        Risk::Low => "Peu risqué",
-        Risk::Check => "À vérifier",
-        Risk::High => "Sensible",
+        Risk::Low => tr("Peu risqué", "Low risk"),
+        Risk::Check => tr("À vérifier", "Check first"),
+        Risk::High => tr("Sensible", "Sensitive"),
     };
     theme::pill(ui, text, theme::risk_color(ui, r));
 }
@@ -1387,7 +1425,7 @@ fn right(row: &mut egui_extras::TableRow, text: String) {
 }
 
 fn percent(a: u64, b: u64) -> String {
-    format!("{:.1} %", a as f64 * 100.0 / b.max(1) as f64).replace('.', ",")
+    decimal(tf!("{:.1} %", "{:.1}%", a as f64 * 100.0 / b.max(1) as f64))
 }
 
 fn bar(ui: &mut egui::Ui, a: u64, b: u64) {
@@ -1408,11 +1446,11 @@ fn name_label(ui: &mut egui::Ui, tree: &Tree, i: u32, full: bool) {
     }
     ui.add(egui::Label::new(t).selectable(false).truncate());
     for (f, s) in [
-        (F_ERROR, "illisible"),
-        (F_LINK, "lien"),
-        (F_HARDLINK, "déjà compté"),
-        (F_CLOUD, "en ligne"),
-        (F_META, "système"),
+        (F_ERROR, tr("illisible", "unreadable")),
+        (F_LINK, tr("lien", "link")),
+        (F_HARDLINK, tr("déjà compté", "already counted")),
+        (F_CLOUD, tr("en ligne", "online")),
+        (F_META, tr("système", "system")),
     ] {
         if n.has(f) && !(i == 0 && tree.is_combined()) {
             ui.weak(s);
@@ -1429,11 +1467,11 @@ fn menu(ui: &mut egui::Ui, tree: &Tree, i: u32, can_delete: bool, cmd: &mut Opti
     };
     let n = &tree.nodes[i as usize];
     let real = !n.has(F_META);
-    item(ui, real, "Ouvrir", Cmd::Open(i));
-    item(ui, real, "Afficher dans l'explorateur", Cmd::Reveal(i));
-    item(ui, !(i == 0 && tree.is_combined()), "Copier le chemin", Cmd::Copy(i));
-    item(ui, n.child_count > 0, "Zoomer sur la carte", Cmd::Zoom(i));
+    item(ui, real, tr("Ouvrir", "Open"), Cmd::Open(i));
+    item(ui, real, tr("Afficher dans l'explorateur", "Show in Explorer"), Cmd::Reveal(i));
+    item(ui, !(i == 0 && tree.is_combined()), tr("Copier le chemin", "Copy path"), Cmd::Copy(i));
+    item(ui, n.child_count > 0, tr("Zoomer sur la carte", "Zoom on the map"), Cmd::Zoom(i));
     ui.separator();
-    item(ui, can_delete, "Mettre à la corbeille…", Cmd::Trash(i));
-    item(ui, can_delete, "Détruire définitivement…", Cmd::Destroy(i));
+    item(ui, can_delete, tr("Mettre à la corbeille…", "Move to the Recycle Bin…"), Cmd::Trash(i));
+    item(ui, can_delete, tr("Détruire définitivement…", "Destroy permanently…"), Cmd::Destroy(i));
 }

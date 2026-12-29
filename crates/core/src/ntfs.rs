@@ -118,7 +118,7 @@ struct Geometry {
 
 fn parse_boot(b: &[u8]) -> io::Result<Geometry> {
     if b.get(3..11) != Some(b"NTFS    ") {
-        return Err(bad("ce volume n'est pas au format NTFS"));
+        return Err(bad(crate::lang::tr("ce volume n'est pas au format NTFS", "this volume is not NTFS")));
     }
     let sector = u16_at(b, 11).unwrap() as u64;
     let spc = match b[13] {
@@ -132,7 +132,7 @@ fn parse_boot(b: &[u8]) -> io::Result<Geometry> {
     if !sector.is_power_of_two() || !(256..=4096).contains(&sector) || !cluster.is_power_of_two() || cluster > 2 << 20
         || !record.is_power_of_two() || !(512..=65536).contains(&record)
     {
-        return Err(bad("secteur d'amorçage NTFS incohérent"));
+        return Err(bad(crate::lang::tr("secteur d'amorçage NTFS incohérent", "inconsistent NTFS boot sector")));
     }
     Ok(Geometry {
         cluster,
@@ -260,8 +260,8 @@ impl Extents {
         let mut at = 0u64;
         let mut list = vec![];
         for &(lcn, len) in runs {
-            let lcn = lcn.ok_or_else(|| bad("MFT creuse"))?;
-            let over = || bad("fragment MFT hors limites");
+            let lcn = lcn.ok_or_else(|| bad(crate::lang::tr("MFT creuse", "sparse MFT")))?;
+            let over = || bad(crate::lang::tr("fragment MFT hors limites", "MFT fragment out of bounds"));
             let len = len.checked_mul(cluster).ok_or_else(over)?;
             list.push((at, lcn.checked_mul(cluster).ok_or_else(over)?, len));
             at = at.checked_add(len).ok_or_else(over)?;
@@ -275,7 +275,7 @@ impl Extents {
     fn read(&self, f: &File, mut buf: &mut [u8], mut off: u64) -> io::Result<()> {
         let mut i = self.list.partition_point(|r| r.0 + r.2 <= off);
         while !buf.is_empty() {
-            let &(log, disk, len) = self.list.get(i).ok_or_else(|| bad("lecture au-delà de la MFT"))?;
+            let &(log, disk, len) = self.list.get(i).ok_or_else(|| bad(crate::lang::tr("lecture au-delà de la MFT", "read past the end of the MFT")))?;
             let n = (log + len - off).min(buf.len() as u64) as usize;
             let (a, b) = buf.split_at_mut(n);
             read_at(f, a, disk + (off - log))?;
@@ -292,25 +292,25 @@ fn locate_mft(f: &File, g: &Geometry) -> io::Result<(Extents, u64)> {
     // Les lectures brutes doivent être alignées sur les secteurs : on lit toujours des unités de 4 Kio au moins.
     let unit = g.record.max(ALIGN);
     let mut buf = Buf::new(unit);
-    let base = g.mft_lcn.checked_mul(g.cluster).ok_or_else(|| bad("position de la MFT hors limites"))?;
+    let base = g.mft_lcn.checked_mul(g.cluster).ok_or_else(|| bad(crate::lang::tr("position de la MFT hors limites", "MFT position out of bounds")))?;
     read_at(f, buf.get(), base)?;
     let rec = &mut buf.get()[..g.record];
     if !fixup(rec) {
-        return Err(bad("premier enregistrement MFT illisible"));
+        return Err(bad(crate::lang::tr("premier enregistrement MFT illisible", "unreadable first MFT record")));
     }
     let mut runs = Runs::new();
     let mut size = 0;
     let mut list = None;
     for a in attrs(rec) {
         if a.ty == 0x80 && a.name_len() == 0 && a.non_resident() && a.is_head() {
-            parse_runs(a.runs(), &mut runs).ok_or_else(|| bad("fragments MFT illisibles"))?;
+            parse_runs(a.runs(), &mut runs).ok_or_else(|| bad(crate::lang::tr("fragments MFT illisibles", "unreadable MFT fragments")))?;
             size = a.size();
         } else if a.ty == 0x20 {
             list = Some(match a.value() {
                 Some(v) => v.to_vec(),
                 None => {
                     let mut lr = Runs::new();
-                    parse_runs(a.runs(), &mut lr).ok_or_else(|| bad("liste d'attributs illisible"))?;
+                    parse_runs(a.runs(), &mut lr).ok_or_else(|| bad(crate::lang::tr("liste d'attributs illisible", "unreadable attribute list")))?;
                     let ex = Extents::new(&lr, g.cluster)?;
                     let n = a.size().min(ex.len()).min(1 << 20) as usize;
                     let mut b = Buf::new(n.next_multiple_of(ALIGN).min(ex.len() as usize));
@@ -321,7 +321,7 @@ fn locate_mft(f: &File, g: &Geometry) -> io::Result<(Extents, u64)> {
         }
     }
     if runs.is_empty() || size == 0 {
-        return Err(bad("données de la MFT introuvables"));
+        return Err(bad(crate::lang::tr("données de la MFT introuvables", "MFT data not found")));
     }
     if let Some(list) = list {
         // Entrées triées par VCN : chaque morceau est décrit dans une zone déjà localisée.
@@ -334,7 +334,7 @@ fn locate_mft(f: &File, g: &Geometry) -> io::Result<(Extents, u64)> {
             let rec_no = u64_at(&list, o + 16).unwrap_or(0) & REF_MASK;
             if ty == 0x80 && list.get(o + 6) == Some(&0) && vcn != 0 {
                 let ex = Extents::new(&runs, g.cluster)?;
-                let pos = rec_no.checked_mul(g.record as u64).ok_or_else(|| bad("référence MFT hors limites"))?;
+                let pos = rec_no.checked_mul(g.record as u64).ok_or_else(|| bad(crate::lang::tr("référence MFT hors limites", "MFT reference out of bounds")))?;
                 let page = pos / unit as u64 * unit as u64;
                 let mut b = Buf::new(unit);
                 ex.read(f, b.get(), page)?;
@@ -346,7 +346,7 @@ fn locate_mft(f: &File, g: &Geometry) -> io::Result<(Extents, u64)> {
                         .and_then(|a| parse_runs(a.runs(), &mut runs))
                         .is_some();
                 if !ok || known != vcn {
-                    return Err(bad("extension de la MFT illisible"));
+                    return Err(bad(crate::lang::tr("extension de la MFT illisible", "unreadable MFT extension")));
                 }
             }
             o += len as usize;
@@ -354,7 +354,7 @@ fn locate_mft(f: &File, g: &Geometry) -> io::Result<(Extents, u64)> {
     }
     let ex = Extents::new(&runs, g.cluster)?;
     if ex.len() < size {
-        return Err(bad("MFT incomplète"));
+        return Err(bad(crate::lang::tr("MFT incomplète", "incomplete MFT")));
     }
     Ok((ex, size))
 }
@@ -482,7 +482,7 @@ pub fn read_volume(dev: &Path, root_name: Vec<u8>, threads: usize, progress: &Pr
     let (extents, size) = locate_mft(&f, &g)?;
     let total = size / g.record as u64;
     if total >= NONE as u64 || total <= ROOT as u64 || size > g.size {
-        return Err(bad("nombre d'enregistrements MFT incohérent"));
+        return Err(bad(crate::lang::tr("nombre d'enregistrements MFT incohérent", "inconsistent number of MFT records")));
     }
     progress.total.store(size, Relaxed);
     let rotational = crate::sys::is_rotational(dev);
@@ -565,7 +565,7 @@ pub fn read_volume(dev: &Path, root_name: Vec<u8>, threads: usize, progress: &Pr
         }
     }
     if recs[ROOT as usize].state & R_DIR == 0 {
-        return Err(bad("dossier racine NTFS introuvable"));
+        return Err(bad(crate::lang::tr("dossier racine NTFS introuvable", "NTFS root folder not found")));
     }
     for r in recs.iter_mut() {
         // Fichier « à la demande » (OneDrive...) pas entièrement présent sur le disque.

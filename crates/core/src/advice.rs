@@ -4,6 +4,7 @@
 //! * le système et les logiciels installés sont **protégés** : jamais proposés, jamais supprimables ici ;
 //! * un doute profite toujours au fichier (date inconnue = récent, dossier de logiciel = pris en bloc) ;
 //! * ce module conseille, il ne supprime rien.
+use crate::lang::tr;
 use crate::tree::*;
 use std::path::Path;
 
@@ -160,7 +161,7 @@ fn locate(path: &str, dir: bool, windows: bool) -> Spot {
 
 /// Dernier contrôle avant toute suppression, sur le chemin réel (liens et noms courts résolus).
 pub fn check_deletable(path: &Path) -> std::io::Result<()> {
-    let refuse = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "élément protégé (Windows, logiciel ou dossier d'organisation)");
+    let refuse = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, tr("élément protégé (Windows, logiciel ou dossier d'organisation)", "protected item (Windows, software or standard folder)"));
     // Le lien lui-même serait supprimé, pas sa cible : on ne résout que le dossier parent.
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Err(refuse()) };
     let real = parent.canonicalize()?.join(name);
@@ -221,29 +222,29 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Temp => "Temporaire ou cache",
-            Kind::Installer => "Installateur ou archive",
-            Kind::Download => "Téléchargement",
-            Kind::AppData => "Données d'application",
-            Kind::Software => "Logiciel ou jeu",
-            Kind::Project => "Projet",
-            Kind::Personal => "Fichier personnel",
-            Kind::Synced => "Dossier synchronisé",
-            Kind::Other => "Divers",
+            Kind::Temp => tr("Temporaire ou cache", "Temporary or cache"),
+            Kind::Installer => tr("Installateur ou archive", "Installer or archive"),
+            Kind::Download => tr("Téléchargement", "Download"),
+            Kind::AppData => tr("Données d'application", "Application data"),
+            Kind::Software => tr("Logiciel ou jeu", "Software or game"),
+            Kind::Project => tr("Projet", "Project"),
+            Kind::Personal => tr("Fichier personnel", "Personal file"),
+            Kind::Synced => tr("Dossier synchronisé", "Synced folder"),
+            Kind::Other => tr("Divers", "Other"),
         }
     }
 
     pub fn advice(self) -> &'static str {
         match self {
-            Kind::Temp => "Recréé au besoin par les logiciels. Fermez-les avant de supprimer.",
-            Kind::Installer => "Se retélécharge en général. Vérifiez qu'il ne s'agit pas de votre seule copie.",
-            Kind::Download => "Vérifiez que vous n'en avez plus besoin.",
-            Kind::AppData => "Réglages ou sauvegardes d'un logiciel. À garder si vous l'utilisez encore.",
-            Kind::Software => "Désinstallez-le plutôt depuis les paramètres de Windows, le Store ou son lanceur de jeux.",
-            Kind::Project => "Contient un historique Git. Vérifiez que tout est envoyé en ligne.",
-            Kind::Personal => "Un souvenir ou un document ancien n'est pas forcément inutile. Pensez à le sauvegarder.",
-            Kind::Synced => "La suppression s'applique aussi en ligne et sur vos autres appareils.",
-            Kind::Other => "Ouvrez-le pour vérifier avant de supprimer.",
+            Kind::Temp => tr("Recréé au besoin par les logiciels. Fermez-les avant de supprimer.", "Recreated by software when needed. Close it before deleting."),
+            Kind::Installer => tr("Se retélécharge en général. Vérifiez qu'il ne s'agit pas de votre seule copie.", "Can usually be downloaded again. Make sure it is not your only copy."),
+            Kind::Download => tr("Vérifiez que vous n'en avez plus besoin.", "Make sure you no longer need it."),
+            Kind::AppData => tr("Réglages ou sauvegardes d'un logiciel. À garder si vous l'utilisez encore.", "Settings or saved data of a program. Keep it if you still use it."),
+            Kind::Software => tr("Désinstallez-le plutôt depuis les paramètres de Windows, le Store ou son lanceur de jeux.", "Better uninstalled from Windows Settings, the Store or its game launcher."),
+            Kind::Project => tr("Contient un historique Git. Vérifiez que tout est envoyé en ligne.", "Contains a Git history. Make sure everything has been pushed."),
+            Kind::Personal => tr("Un souvenir ou un document ancien n'est pas forcément inutile. Pensez à le sauvegarder.", "An old memory or document is not necessarily useless. Consider backing it up."),
+            Kind::Synced => tr("La suppression s'applique aussi en ligne et sur vos autres appareils.", "Deleting it also deletes it online and on your other devices."),
+            Kind::Other => tr("Ouvrez-le pour vérifier avant de supprimer.", "Open it to check before deleting."),
         }
     }
 }
@@ -324,6 +325,26 @@ const MINE: &[&str] = &[
     "jpg", "jpeg", "heic", "raw", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "psd", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "pdf",
 ];
 
+/// Fichiers dont le nom ne doit pas sortir de l'ordinateur : documents au nom sensible, clés, contenu de `.ssh`…
+/// Volontairement plus large que l'avertissement avant suppression : un nom masqué à tort ne coûte rien.
+pub(crate) fn private_names(tree: &Tree) -> Vec<bool> {
+    let mut out = vec![false; tree.nodes.len()];
+    let mut stack: Vec<(u32, bool)> = tree.roots().map(|r| (r, spot_of(tree, r).place == Place::Secrets)).collect();
+    while let Some((dir, secret)) = stack.pop() {
+        for c in tree.children(dir) {
+            let n = &tree.nodes[c as usize];
+            if n.is_dir() {
+                let vault = [&b".ssh"[..], b".gnupg", b".aws", b".azure", b".kube", b".password-store"].contains(&tree.name(c));
+                stack.push((c, secret || vault));
+                continue;
+            }
+            let ext = tree.ext_name(n.ext);
+            out[c as usize] = secret || (is(&ext, SECRET_EXT) || is(&ext, DOCS)) && sensitive(&tree.display_name(c).to_lowercase(), &ext);
+        }
+    }
+    out
+}
+
 fn has_child(tree: &Tree, dir: u32, f: impl Fn(&str, &Node, u32) -> bool) -> bool {
     tree.children(dir).any(|c| f(&tree.ext_name(tree.nodes[c as usize].ext), &tree.nodes[c as usize], c))
 }
@@ -380,7 +401,7 @@ fn examine(tree: &Tree, i: u32, place: Place, today: u16) -> Advice {
         let look = place == Place::Secrets
             || is(&ext, SECRET_EXT)
             || !matches!(a.kind, Kind::Temp | Kind::Software) && is(&ext, DOCS);
-        if look && (place == Place::Secrets || sensitive(&tree.display_name(k).to_lowercase(), &ext)) {
+        if n.has(F_PRIVATE) || look && (place == Place::Secrets || sensitive(&tree.display_name(k).to_lowercase(), &ext)) {
             a.sensitive += 1;
             a.example.get_or_insert(k);
         }
