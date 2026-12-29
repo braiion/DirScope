@@ -1,15 +1,16 @@
-# Un numéro de version poussé (v0.1.0) fabrique un BROUILLON : rien n'est public avant sa publication à la main.
+# Onglet Actions > Release > Run workflow : fabrique un BROUILLON pour la version inscrite dans Cargo.toml.
+# Rien n'est téléchargeable, et aucune étiquette n'existe, avant sa publication à la main.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -23,10 +24,15 @@ jobs:
       # Pas de cache ici : la version publiée est entièrement recompilée.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
-      - name: Le numéro correspond à Cargo.toml
+      - name: Numéro de version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $v = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
-          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml indique $v" }
+          $v = 'v' + (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          $known = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[].tag_name'
+          if ($LASTEXITCODE) { throw 'versions illisibles' }
+          if ($known -contains $v) { throw "$v existe déjà : changez le numéro dans Cargo.toml" }
+          "VERSION=$v" >> $env:GITHUB_ENV
       - run: cargo test --release --locked --workspace
       - run: cargo build --release --locked
       - name: Archive et empreinte
@@ -45,6 +51,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:VERSION"
           $notes = "See [CHANGELOG.md]($url/CHANGELOG.md) and [how to check this download]($url/SECURITY.md#checking-a-download)."
-          gh release create $env:GITHUB_REF_NAME dist/dirscope-windows-x64.zip dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --draft --verify-tag --title "DirScope $env:GITHUB_REF_NAME" --notes $notes
+          gh release create $env:VERSION dist/dirscope-windows-x64.zip dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --draft --target $env:GITHUB_SHA --title "DirScope $env:VERSION" --notes $notes
