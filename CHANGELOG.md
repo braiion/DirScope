@@ -5,6 +5,7 @@
 * English interface, with a French/English switch; the first start follows the language of Windows
 * Button to hide the treemap (`Ctrl+M`)
 * Optional read-only connection for AI assistants (MCP), limited to the analysis you share
+* Program icon
 * CSV column names are now in English in both languages
 
 ## 0.1.0

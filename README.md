@@ -1,3 +1,5 @@
+<img src="crates/gui/assets/icon.png" width="88" alt="">
+
 # DirScope
 
 **A fast disk space analyzer that also tells you what you can probably do without, and warns you before you delete anything.**

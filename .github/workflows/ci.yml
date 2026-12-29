@@ -33,6 +33,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - run: cargo build --release --locked
+      - name: Icône présente dans l'exécutable
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $exe = Resolve-Path target/release/dirscope.exe
+          $b = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $c = $b.GetPixel([int]($b.Width * 0.36), [int]($b.Height / 2))
+          "$($b.Width) px, couleur $c, produit $((Get-Item $exe).VersionInfo.ProductName)"
+          if ($c.B -lt 200 -or $c.R -gt 130) { throw 'icône absente' }
       - run: python tools/third-party.py third-party.txt
       - run: python tools/ai-bundle.py target/release/dirscope-cli.exe target/release/dirscope-ai.mcpb
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
