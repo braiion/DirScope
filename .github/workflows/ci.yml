@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: cargo test --release --locked --workspace
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: cargo build --release --locked
+      - run: python tools/third-party.py third-party.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dirscope-windows-x64-dev
+          path: |
+            target/release/dirscope.exe
+            target/release/dirscope-cli.exe
+      - name: Contrôle des moteurs sur un vrai disque NTFS
+        timeout-minutes: 4
+        run: ./tools/compare-windows.ps1 -Part moteurs
+      - name: Aucune suggestion dans Windows ni Program Files
+        timeout-minutes: 3
+        run: |
+          $l = & ./target/release/dirscope-cli.exe C:\ --unused 1 --top 1000000 | Select-String '/100 '
+          "$($l.Count) suggestions"; $l | Select-Object -First 25
+          $bad = $l | Select-String -Pattern ' C:\\((Windows|Users\\Default|Program Files|Program Files \(x86\)|ProgramData|Recovery|Boot|System Volume Information)(\\|$)|\$|[^\\]+\.sys$)'
+          if ($bad) { $bad | Select-Object -First 10; throw "zone protégée proposée" }
+          if (-not $l) { throw "aucune suggestion : contrôle sans valeur" }
+      - name: Plusieurs disques en même temps
+        timeout-minutes: 3
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          $d = @('C:\') + @(if (Test-Path D:\) { 'D:\' })
+          & ./target/release/dirscope-cli.exe $d --top 5
+          if ($LASTEXITCODE -eq 1) { throw 'analyse simultanée impossible' }
+          exit 0
+      - name: Mesure face à WinDirStat
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: ./tools/compare-windows.ps1 -Part windirstat

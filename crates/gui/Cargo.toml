@@ -1,0 +1,12 @@
+[package]
+name = "dirscope"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dirscope-core.workspace = true
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui_extras = { version = "0.33", default-features = false }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+mimalloc = { version = "0.1", default-features = false }

@@ -1,0 +1,50 @@
+# Un numéro de version poussé (v0.1.0) fabrique un BROUILLON : rien n'est public avant sa publication à la main.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Pas de cache ici : la version publiée est entièrement recompilée.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Le numéro correspond à Cargo.toml
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml indique $v" }
+      - run: cargo test --release --locked --workspace
+      - run: cargo build --release --locked
+      - name: Archive et empreinte
+        run: |
+          New-Item -ItemType Directory dist/dirscope | Out-Null
+          Copy-Item target/release/dirscope.exe, target/release/dirscope-cli.exe, LICENSE, README.md, README.fr.md dist/dirscope
+          python tools/third-party.py dist/dirscope/THIRD-PARTY.txt
+          if ($LASTEXITCODE) { throw 'licences' }
+          Compress-Archive dist/dirscope/* dist/dirscope-windows-x64.zip
+          $h = (Get-FileHash dist/dirscope-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$h  dirscope-windows-x64.zip" | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/dirscope-windows-x64.zip
+      - name: Brouillon de version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME"
+          $notes = "See [CHANGELOG.md]($url/CHANGELOG.md) and [how to check this download]($url/SECURITY.md#checking-a-download)."
+          gh release create $env:GITHUB_REF_NAME dist/dirscope-windows-x64.zip dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --draft --verify-tag --title "DirScope $env:GITHUB_REF_NAME" --notes $notes
