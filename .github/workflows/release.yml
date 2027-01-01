@@ -46,7 +46,7 @@ jobs:
           Compress-Archive dist/dirscope/* dist/dirscope-windows-x64.zip
           $h = (Get-FileHash dist/dirscope-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
           "$h  dirscope-windows-x64.zip" | Set-Content dist/SHA256SUMS.txt
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/dirscope-windows-x64.zip
       - name: Brouillon de version
